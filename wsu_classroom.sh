@@ -371,7 +371,9 @@ WSU_classroom() (
     fi
 
     # check if the user is authenticated with GitHub
-    isGitAuth
+    if ! isGitAuth; then
+        return 1
+    fi
 
     # verify ownership of the organization
     if ! checkOrganizationOwnership "$ORGANIZATION"; then

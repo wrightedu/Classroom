@@ -1,25 +1,35 @@
-# Checks if the user is authenticated with GitHub using gh
+# Checks if the user is authenticated with GitHub using the GitHub CLI (gh)
+# If not authenticated, prompts the user to log in
 # Inputs:
 #		None
 # Outputs:
-#		GH is authenticated or GH isnt authenticated and prompts user to authenticate
+#		Prints message whether the user is authenticated or not
 # State Changes:
-#		None
+#		May change the authentication state of the GitHub CLI (gh) if the user chooses to log in
 isGitAuth() {
 
-    local choice
+    local CHOICE
 
     if gh auth status >/dev/null 2>&1; then
-		echo "GH is authenticated with GitHub."
-		return 0
-    else
-		echo "GH is not authenticated with GitHub."
-        read -p "Would you like to log in now? (Y/N): " choice
-		
-        if [[ "$choice" =~ ^[Yy]$ ]]; then
-            gh auth login
-        fi
+        echo "GH is authenticated with GitHub."
+        return 0
     fi
+
+    echo "GH is not authenticated with GitHub."
+
+    read -r -p "Would you like to log in now? (Y/N): " CHOICE
+
+    if [[ "$CHOICE" =~ ^[Yy]$ ]]; then
+        if gh auth login; then
+            return 0
+        fi
+
+        echo "GitHub authentication failed."
+        return 1
+    fi
+
+    echo "GitHub authentication is required."
+    return 1
 }
 
 # Checks if the user is an owner of the specified GitHub organization

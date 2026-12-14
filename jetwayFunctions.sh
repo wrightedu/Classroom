@@ -57,6 +57,10 @@ jetwayInit() {
 
     echo "Configuration is valid."
 
+    if ! isGitAuth; then
+        return 1
+    fi
+
     if ! configPromptOrganization "$CONFIG_FILE"; then
         return 1
     fi
@@ -387,7 +391,7 @@ configRemoveAssignment() {
 # Inputs:
 #       $1 - Configuration file path
 # Outputs:
-#       0 - Organization successfully configured
+#       0 - Organization successfully configured and verified
 #       1 - Organization configuration failed
 # State Changes:
 #       Saves the organization to the configuration file if needed
@@ -401,7 +405,6 @@ configPromptOrganization() {
     local CONFIG_FILE="$1"
     local ORGANIZATION
 
-    # Validate the configuration file
     if ! configValidate "$CONFIG_FILE" >&2; then
         return 1
     fi
@@ -409,12 +412,18 @@ configPromptOrganization() {
     # Check if an organization is already configured
     if ORGANIZATION=$(configGetValue "$CONFIG_FILE" general organization 2>/dev/null); then
         if [[ -n "$ORGANIZATION" ]]; then
+
             echo "Organization already configured: $ORGANIZATION"
+
+            if ! checkOrganizationOwnership "$ORGANIZATION"; then
+                return 1
+            fi
+
             return 0
         fi
     fi
 
-    # Prompt the user for an organization
+    # Prompt for a GitHub organization
     while true; do
 
         if ! read -r -p "Enter GitHub organization: " ORGANIZATION; then
@@ -430,7 +439,12 @@ configPromptOrganization() {
 
     done
 
-    # Save the organization
+    # Verify organization ownership
+    if ! checkOrganizationOwnership "$ORGANIZATION"; then
+        return 1
+    fi
+
+    # Save the verified organization
     if ! configSetValue "$CONFIG_FILE" "$ORGANIZATION" general organization; then
         return 1
     fi
