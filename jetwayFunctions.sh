@@ -57,7 +57,9 @@ jetwayInit() {
 
     echo "Configuration is valid."
 
-    # TODO: Prompt user for needed configuration information
+    if ! configPromptOrganization "$CONFIG_FILE"; then
+        return 1
+    fi
 
     # TODO: Check if roster exists
 
@@ -378,5 +380,62 @@ configRemoveAssignment() {
     fi
 
     echo "Removed assignment: $ASSIGNMENT"
+    return 0
+}
+
+# Prompts the user for a GitHub organization if not configured
+# Inputs:
+#       $1 - Configuration file path
+# Outputs:
+#       0 - Organization successfully configured
+#       1 - Organization configuration failed
+# State Changes:
+#       Saves the organization to the configuration file if needed
+configPromptOrganization() {
+
+    if [[ $# -ne 1 ]]; then
+        echo "Invalid configuration arguments." >&2
+        return 1
+    fi
+
+    local CONFIG_FILE="$1"
+    local ORGANIZATION
+
+    # Validate the configuration file
+    if ! configValidate "$CONFIG_FILE" >&2; then
+        return 1
+    fi
+
+    # Check if an organization is already configured
+    if ORGANIZATION=$(configGetValue "$CONFIG_FILE" general organization 2>/dev/null); then
+        if [[ -n "$ORGANIZATION" ]]; then
+            echo "Organization already configured: $ORGANIZATION"
+            return 0
+        fi
+    fi
+
+    # Prompt the user for an organization
+    while true; do
+
+        if ! read -r -p "Enter GitHub organization: " ORGANIZATION; then
+            echo "Organization configuration cancelled." >&2
+            return 1
+        fi
+
+        if [[ -n "$ORGANIZATION" ]]; then
+            break
+        fi
+
+        echo "Organization cannot be empty."
+
+    done
+
+    # Save the organization
+    if ! configSetValue "$CONFIG_FILE" "$ORGANIZATION" general organization; then
+        return 1
+    fi
+
+    echo "Organization configured: $ORGANIZATION"
+
     return 0
 }
