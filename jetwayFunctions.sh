@@ -7,12 +7,18 @@
 #       Prints the configuration status
 # State Changes:
 #       Creates the .jetway directory if needed
-#       Creates the configuration file if needed
+#       Creates the JSON configuration file if needed
 jetwayInit() {
 
     # Declare local variables
     local CONFIG_DIR=".jetway"
-    local CONFIG_FILE="$CONFIG_DIR/config"
+    local CONFIG_FILE="$CONFIG_DIR/config.json"
+
+    # Check if jq is installed
+    if ! command -v jq >/dev/null 2>&1; then
+        echo "Error: Jetway requires jq."
+        return 1
+    fi
 
     # Check if the configuration directory exists
     if [[ ! -d "$CONFIG_DIR" ]]; then
@@ -31,7 +37,10 @@ jetwayInit() {
     # Check if the configuration file exists
     if [[ ! -f "$CONFIG_FILE" ]]; then
 
-        if ! touch "$CONFIG_FILE"; then
+        if ! jq -n '{
+            general: {},
+            assignments: {}
+        }' > "$CONFIG_FILE"; then
             echo "Failed to create configuration file: $CONFIG_FILE"
             return 1
         fi
@@ -41,6 +50,12 @@ jetwayInit() {
     else
         echo "Configuration file already exists."
     fi
+
+    if ! configValidate "$CONFIG_FILE"; then
+        return 1
+    fi
+
+    echo "Configuration is valid."
 
     # TODO: Prompt user for needed configuration information
 
@@ -62,38 +77,306 @@ configSectionExists() {
 
 }
 
-# Retrieves the value of a key in a specific section of the configuration file
+# Retrieves a value from the JSON configuration file
 # Inputs:
-#       CONFIG_FILE - The path to the configuration file
-#       SECTION - The section in the configuration file
-#       KEY - The key whose value is to be retrieved
+#       $1 - Configuration file path
+#       $@ - Configuration keys representing the JSON path
 # Outputs:
-#       Prints the value of the key if found, otherwise returns 1
+#       Value associated with the specified path
+#       Nonzero - Configuration is invalid or value does not exist
 # State Changes:
 #       None
 configGetValue() {
 
     local CONFIG_FILE="$1"
-    local SECTION="$2"
-    local KEY="$3"
+    shift
 
-    [[ -r "$CONFIG_FILE" ]] || return 1
+    # Validate the configuration file
+    if ! configValidate "$CONFIG_FILE" >&2; then
+        return 1
+    fi
 
-    awk -v SECTION="$SECTION" -v KEY="$KEY" '
-        /^\[.*\]$/ {
-            IN_SECTION = ($0 == "[" SECTION "]")
-            next
-        }
+    # Check if a configuration path was provided
+    if [[ $# -eq 0 ]]; then
+        echo "No configuration path provided." >&2
+        return 1
+    fi
 
-        IN_SECTION && index($0, KEY "=") == 1 {
-            print substr($0, length(KEY) + 2)
-            FOUND = 1
-            exit
-        }
+    # Retrieve the configuration value
+    jq -r --args '
+        getpath($ARGS.positional) |
+        if . == null then
+            error("Configuration value does not exist.")
+        else
+            .
+        end
+    ' "$@" < "$CONFIG_FILE"
+}
 
-        END {
-            if (!FOUND)
-                exit 1
-        }
-    ' "$CONFIG_FILE"
+# Validates the JSON configuration file
+# Inputs:
+#       $1 - Configuration file path
+# Outputs:
+#       0 - Configuration is valid
+#       1 - Configuration is invalid
+# State Changes:
+#       None
+configValidate() {
+
+    local CONFIG_FILE="$1"
+
+    # Check if the configuration file exists
+    if [[ ! -f "$CONFIG_FILE" ]]; then
+        echo "Configuration file does not exist."
+        return 1
+    fi
+
+    # Validate JSON syntax and required structure
+    if ! jq -e -s '
+        length == 1 and
+        (.[0] |
+            type == "object" and
+            (.general | type == "object") and
+            (.assignments | type == "object")
+        )
+    ' "$CONFIG_FILE" >/dev/null 2>&1; then
+
+        echo "Invalid Jetway configuration file."
+        return 1
+    fi
+
+    return 0
+}
+
+# Sets a value within the JSON configuration file
+# Inputs:
+#       $1 - Configuration file path
+#       $2 - Value to store
+#       Remaining arguments - JSON configuration path
+# Outputs:
+#       0 - Configuration value successfully updated
+#       1 - Configuration update failed
+# State Changes:
+#       Updates the JSON configuration file
+configSetValue() {
+
+    # Check if required arguments were provided
+    if [[ $# -lt 3 ]]; then
+        echo "Insufficient configuration arguments." >&2
+        return 1
+    fi
+
+    local CONFIG_FILE="$1"
+    local VALUE="$2"
+    local TEMP_FILE
+
+    shift 2
+
+    # Validate the configuration file
+    if ! configValidate "$CONFIG_FILE" >&2; then
+        return 1
+    fi
+
+    # Create a temporary configuration file
+    if ! TEMP_FILE=$(mktemp "${CONFIG_FILE}.XXXXXX"); then
+        echo "Failed to create temporary configuration file." >&2
+        return 1
+    fi
+
+    # Update the configuration value
+    if ! jq --arg VALUE "$VALUE" --args '
+        setpath($ARGS.positional; $VALUE)
+    ' "$@" < "$CONFIG_FILE" > "$TEMP_FILE"; then
+
+        rm -f "$TEMP_FILE"
+        echo "Failed to update configuration value." >&2
+        return 1
+    fi
+
+    # Validate the updated configuration
+    if ! configValidate "$TEMP_FILE" >&2; then
+        rm -f "$TEMP_FILE"
+        return 1
+    fi
+
+    # Replace the original configuration file
+    if ! mv "$TEMP_FILE" "$CONFIG_FILE"; then
+        rm -f "$TEMP_FILE"
+        echo "Failed to save configuration file." >&2
+        return 1
+    fi
+
+    return 0
+}
+
+# Adds a new assignment to the JSON configuration file
+# Inputs:
+#       $1 - Configuration file path
+#       $2 - Assignment name
+# Outputs:
+#       0 - Assignment successfully added
+#       1 - Assignment creation failed
+# State Changes:
+#       Adds a new assignment object to the configuration file
+configAddAssignment() {
+
+    if [[ $# -ne 2 ]]; then
+        echo "Invalid assignment arguments." >&2
+        return 1
+    fi
+
+    local CONFIG_FILE="$1"
+    local ASSIGNMENT="$2"
+    local TEMP_FILE
+
+    # Validate the configuration file
+    if ! configValidate "$CONFIG_FILE" >&2; then
+        return 1
+    fi
+
+    # Validate the assignment name
+    if [[ ! "$ASSIGNMENT" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+        echo "Invalid assignment name: $ASSIGNMENT" >&2
+        return 1
+    fi
+
+    # Check if the assignment already exists
+    if jq -e --arg ASSIGNMENT "$ASSIGNMENT" '
+        .assignments | has($ASSIGNMENT)
+    ' "$CONFIG_FILE" >/dev/null; then
+
+        echo "Assignment already exists: $ASSIGNMENT" >&2
+        return 1
+    fi
+
+    # Create a temporary configuration file
+    if ! TEMP_FILE=$(mktemp "${CONFIG_FILE}.XXXXXX"); then
+        echo "Failed to create temporary configuration file." >&2
+        return 1
+    fi
+
+    # Add the new assignment
+    if ! jq --arg ASSIGNMENT "$ASSIGNMENT" '
+        .assignments[$ASSIGNMENT] = {}
+    ' "$CONFIG_FILE" > "$TEMP_FILE"; then
+
+        rm -f "$TEMP_FILE"
+        echo "Failed to add assignment: $ASSIGNMENT" >&2
+        return 1
+    fi
+
+    # Validate the updated configuration
+    if ! configValidate "$TEMP_FILE" >&2; then
+        rm -f "$TEMP_FILE"
+        return 1
+    fi
+
+    # Replace the original configuration file
+    if ! mv "$TEMP_FILE" "$CONFIG_FILE"; then
+        rm -f "$TEMP_FILE"
+        echo "Failed to save configuration file." >&2
+        return 1
+    fi
+
+    echo "Created assignment: $ASSIGNMENT"
+    return 0
+}
+
+# Lists all assignments in the JSON configuration file
+# Inputs:
+#       $1 - Configuration file path
+# Outputs:
+#       Names of all configured assignments
+#       0 - Assignments successfully retrieved
+#       1 - Failed to retrieve assignments
+# State Changes:
+#       None
+configListAssignments() {
+
+    if [[ $# -ne 1 ]]; then
+        echo "Invalid configuration arguments." >&2
+        return 1
+    fi
+
+    local CONFIG_FILE="$1"
+
+    # Validate the configuration file
+    if ! configValidate "$CONFIG_FILE" >&2; then
+        return 1
+    fi
+
+    # Retrieve all assignment names
+    if ! jq -r '.assignments | keys[]' "$CONFIG_FILE"; then
+        echo "Failed to retrieve assignments." >&2
+        return 1
+    fi
+
+    return 0
+}
+
+# Removes an assignment from the JSON configuration file
+# Inputs:
+#       $1 - Configuration file path
+#       $2 - Assignment name
+# Outputs:
+#       0 - Assignment successfully removed
+#       1 - Assignment removal failed
+# State Changes:
+#       Removes an assignment object from the configuration file
+configRemoveAssignment() {
+
+    if [[ $# -ne 2 ]]; then
+        echo "Invalid assignment arguments." >&2
+        return 1
+    fi
+
+    local CONFIG_FILE="$1"
+    local ASSIGNMENT="$2"
+    local TEMP_FILE
+
+    # Validate the configuration file
+    if ! configValidate "$CONFIG_FILE" >&2; then
+        return 1
+    fi
+
+    # Check if the assignment exists
+    if ! jq -e --arg ASSIGNMENT "$ASSIGNMENT" '
+        .assignments | has($ASSIGNMENT)
+    ' "$CONFIG_FILE" >/dev/null; then
+
+        echo "Assignment does not exist: $ASSIGNMENT" >&2
+        return 1
+    fi
+
+    # Create a temporary configuration file
+    if ! TEMP_FILE=$(mktemp "${CONFIG_FILE}.XXXXXX"); then
+        echo "Failed to create temporary configuration file." >&2
+        return 1
+    fi
+
+    # Remove the assignment
+    if ! jq --arg ASSIGNMENT "$ASSIGNMENT" '
+        del(.assignments[$ASSIGNMENT])
+    ' "$CONFIG_FILE" > "$TEMP_FILE"; then
+
+        rm -f "$TEMP_FILE"
+        echo "Failed to remove assignment: $ASSIGNMENT" >&2
+        return 1
+    fi
+
+    # Validate the updated configuration
+    if ! configValidate "$TEMP_FILE" >&2; then
+        rm -f "$TEMP_FILE"
+        return 1
+    fi
+
+    # Replace the original configuration file
+    if ! mv "$TEMP_FILE" "$CONFIG_FILE"; then
+        rm -f "$TEMP_FILE"
+        echo "Failed to save configuration file." >&2
+        return 1
+    fi
+
+    echo "Removed assignment: $ASSIGNMENT"
+    return 0
 }
