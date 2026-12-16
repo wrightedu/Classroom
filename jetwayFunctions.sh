@@ -2,12 +2,15 @@
 
 # Initializes or checks an existing Jetway workspace
 # Inputs:
-#       None
+#       $1 - Configuration file path
 # Outputs:
-#       Prints the configuration status
+#       0 - Workspace successfully initialized or verified
+#       1 - Workspace initialization or verification failed
 # State Changes:
 #       Creates the .jetway directory if needed
 #       Creates the JSON configuration file if needed
+#       Configures the GitHub organization if needed
+#       Configures the class roster if needed
 jetwayInit() {
 
     # Declare local variables
@@ -51,36 +54,31 @@ jetwayInit() {
         echo "Configuration file already exists."
     fi
 
+    # if the configuration file is invalid, exit with an error
     if ! configValidate "$CONFIG_FILE"; then
         return 1
     fi
 
     echo "Configuration is valid."
 
+    # if GitHub authentication is not valid, exit with an error
     if ! isGitAuth; then
         return 1
     fi
 
+    # if the organization is not configured, prompt the user to configure it
     if ! configPromptOrganization "$CONFIG_FILE"; then
         return 1
     fi
 
-    # TODO: Check if roster exists
+    # if the roster is not configured, prompt the user to configure it
+    if ! configPromptRoster "$CONFIG_FILE"; then
+        return 1
+    fi
 
-    # TODO: Validate roster format
-
-    # TODO: Call helper function if roster is missing
-}
-
-configSectionExists() {
-
-    local CONFIG_FILE="$1"
-    local SECTION="$2"
-
-    [[ -r "$CONFIG_FILE" ]] || return 1
-
-    grep -Fxq "[$SECTION]" "$CONFIG_FILE"
-
+    echo
+    echo "Jetway workspace initialized successfully."
+    return 0
 }
 
 # Retrieves a value from the JSON configuration file
@@ -121,7 +119,7 @@ configGetValue() {
 
 # Validates the JSON configuration file
 # Inputs:
-#       $1 - Configuration file path
+#       CONFIG_FILE - Path to the JSON configuration file
 # Outputs:
 #       0 - Configuration is valid
 #       1 - Configuration is invalid
@@ -451,5 +449,97 @@ configPromptOrganization() {
 
     echo "Organization configured: $ORGANIZATION"
 
+    return 0
+}
+
+# Prompts the user to select a class roster if not configured
+# Inputs:
+#       $1 - Configuration file path
+# Outputs:
+#       0 - Roster successfully configured and validated
+#       1 - Roster configuration failed
+# State Changes:
+#       Saves the roster path to the configuration file if needed
+configPromptRoster() {
+    if [[ $# -ne 1 ]]; then
+        echo "Invalid configuration arguments." >&2
+        return 1
+    fi
+
+    local CONFIG_FILE="$1"
+    local ROSTER
+    local FILE
+    local CSV_FILES=()
+    local VALID_ROSTERS=()
+
+    # Validate the configuration file
+    if ! configValidate "$CONFIG_FILE"; then
+        return 1
+    fi
+
+    # Check if a roster is already configured
+    if ROSTER=$(configGetValue "$CONFIG_FILE" general roster 2>/dev/null); then
+        if [[ -n "$ROSTER" ]]; then
+            echo "Roster already configured: $ROSTER"
+
+            if validateRosterCSV "$ROSTER"; then
+                return 0
+            fi
+
+            echo "Configured roster is no longer valid."
+        fi
+    fi
+
+    # Discover CSV files in the current directory
+    for FILE in ./*.csv
+    do
+        [[ -f "$FILE" ]] && CSV_FILES+=("$FILE")
+    done
+
+    # Check if any CSV files exist
+    if [[ ${#CSV_FILES[@]} -eq 0 ]]; then
+        echo "--------------------------------------------------------------------"
+        echo "Error: No CSV files found in $(pwd)." >&2
+        echo "Please create a class roster CSV file." >&2
+        echo "For roster creation instructions, see:" >&2
+        echo "https://github.com/wrightedu/Classroom#class-roster-format" >&2
+        echo "--------------------------------------------------------------------"
+
+        return 1
+    fi
+
+    # Identify valid roster CSV files
+    for FILE in "${CSV_FILES[@]}"
+    do
+        if validateRosterCSV "$FILE" >/dev/null 2>&1; then
+            VALID_ROSTERS+=("$FILE")
+        fi
+    done
+
+    # Check if any valid roster files exist
+    if [[ ${#VALID_ROSTERS[@]} -eq 0 ]]; then
+        echo "--------------------------------------------------------------------"
+        echo "Error: No valid roster CSV files found." >&2
+        echo "Expected format: Name,Email,Role,Username" >&2
+        echo "For roster formatting requirements, see:" >&2
+        echo "https://github.com/wrightedu/Classroom#class-roster-format" >&2
+        echo "--------------------------------------------------------------------"
+        return 1
+    fi
+
+    # Prompt the user to select a valid roster
+    if ! ROSTER=$(selectCSVFile "${VALID_ROSTERS[@]}"); then
+        return 1
+    fi
+
+    # Remove the leading ./ from the roster path
+    ROSTER="${ROSTER#./}"
+
+    # Save the selected roster to the configuration file
+    if ! configSetValue "$CONFIG_FILE" "$ROSTER" general roster; then
+        return 1
+    fi
+
+    echo "Roster configured: $ROSTER"
     return 0
 }

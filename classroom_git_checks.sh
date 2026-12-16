@@ -257,19 +257,20 @@ repoExists() {
         return 1
     fi
 }
+
 # Processes the CSV file containing names, GitHub usernames, and roles, and creates repositories accordingly
 # Inputs:
-#		CSV_FILE - CSV file containing names, GitHub usernames, and roles
-#		ORGANIZATION - GitHub organization
-#		ASSIGNMENT - Assignment name
-#		CURRENT_TERM - Current academic term
-#		TEMPLATE - Template repository to use for creating new repositories
-#		CREATE_TA_REPOS - Flag indicating whether to create TA repositories (Y/N)
-#		GRANT_TA_ACCESS - Flag indicating whether to grant TAs access to student repositories (Y/N)
+#       CSV_FILE - CSV file containing names, GitHub usernames, and roles
+#       ORGANIZATION - GitHub organization
+#       ASSIGNMENT - Assignment name
+#       CURRENT_TERM - Current academic term
+#       TEMPLATE - Template repository to use for creating new repositories
+#       CREATE_TA_REPOS - Flag indicating whether to create TA repositories (Y/N)
+#       GRANT_TA_ACCESS - Flag indicating whether to grant TAs access to student repositories (Y/N)
 # Outputs:
-#		Creates repositories for students and TAs, and grants access to TAs if specified
+#       Creates repositories for students and TAs, and grants access to TAs if specified
 # State Changes:
-#		Repositories are created for students and TAs, and TAs are granted access to student repositories if specified
+#       Repositories are created for students and TAs, and TAs are granted access to student repositories if specified
 processRoster() {
 
     # Declare local variables
@@ -283,14 +284,12 @@ processRoster() {
 
     local TAS=()
     local STUDENTS=()
-    local USED_EMAIL_IDS=()
 
     local NAME
     local EMAIL
     local ROLE
     local USERNAME
     local EMAIL_ID
-    local USED
     local TA
     local TA_USERNAME
     local STUDENT
@@ -298,13 +297,19 @@ processRoster() {
     local GENERATED_REPO_LINKS=()
     local REPO_NAME
     local OUTPUT_FILE="${ASSIGNMENT}-${CURRENT_TERM}-repo-links.csv"
+    local FAILED_REPOS=0
 
-	# Making the output user friendly
-	echo
-	echo "========================================"
-	echo "        PROCESSING REPOSITORIES         "
-	echo "========================================"
-	echo
+    # Validate the class roster before creating repositories
+    if ! validateRosterCSV "$CSV_FILE"; then
+        return 1
+    fi
+
+    # Making the output user friendly
+    echo
+    echo "========================================"
+    echo "        PROCESSING REPOSITORIES         "
+    echo "========================================"
+    echo
 
     # Read the CSV file line by line, skipping the header, and process each entry
     while IFS=',' read -r NAME EMAIL ROLE USERNAME || [[ -n "$NAME" ]]
@@ -323,17 +328,6 @@ processRoster() {
 
         EMAIL_ID=$(generateEmailIdentifier "$EMAIL")
 
-        # Check for duplicate email identifiers and report an error if found
-        for USED in "${USED_EMAIL_IDS[@]}"
-        do
-            if [[ "$USED" == "$EMAIL_ID" ]]; then
-                echo "Error: Duplicate repository identifier '$EMAIL_ID'."
-                return 1
-            fi
-        done
-
-        USED_EMAIL_IDS+=("$EMAIL_ID")
-
         # Check if the GitHub username is valid; if not, skip to the next entry
         if ! isGitHubUserValid "$USERNAME"; then
             echo "Skipping invalid GitHub username: $USERNAME"
@@ -347,55 +341,57 @@ processRoster() {
 
                 REPO_NAME=$(generateRepoName "$ASSIGNMENT" "$EMAIL_ID" "$CURRENT_TERM")
 
-				echo "[STUDENT] $NAME"
-				echo "  Repository: $REPO_NAME"
+                echo "[STUDENT] $NAME"
+                echo "  Repository: $REPO_NAME"
 
                 if repoExists "$OUTPUT_FILE" "$REPO_NAME" >/dev/null; then
                     echo "  Status: Already exists. Skipping creation."
                 else
                     if createStudentRepo "$NAME" "$EMAIL" "$USERNAME" "$ORGANIZATION" "$ASSIGNMENT" "$CURRENT_TERM" "$TEMPLATE"
                     then
-						echo "  Status: Created"
+                        echo "  Status: Created"
                         GENERATED_REPO_LINKS+=("$NAME,https://github.com/$ORGANIZATION/$REPO_NAME")
-					else
-						echo "  Status: Failed to create"
+                    else
+                        echo "  Status: Failed to create"
+                        ((FAILED_REPOS++))
                     fi
                 fi
 
-				echo
+                echo
                 ;;
 
             TA)
                 TAS+=("$EMAIL:$USERNAME")
 
-				echo "[TA] $USERNAME"
+                echo "[TA] $USERNAME"
 
                 if [[ "$CREATE_TA_REPOS" =~ ^[Yy]$ ]]; then
 
                     REPO_NAME=$(generateRepoName "$ASSIGNMENT" "$EMAIL_ID" "$CURRENT_TERM")
 
-					echo "  Repository: $REPO_NAME"
+                    echo "  Repository: $REPO_NAME"
 
                     if repoExists "$OUTPUT_FILE" "$REPO_NAME" >/dev/null; then
                         echo "  Status: Already exists. Skipping creation."
                     else
-						if createTARepo "$EMAIL" "$USERNAME" "$ORGANIZATION" "$ASSIGNMENT" "$CURRENT_TERM" "$TEMPLATE"; then
-							echo "  Status: Created"
-						else
-							echo "  Status: Failed to create"
+                        if createTARepo "$EMAIL" "$USERNAME" "$ORGANIZATION" "$ASSIGNMENT" "$CURRENT_TERM" "$TEMPLATE"; then
+                            echo "  Status: Created"
+                        else
+                            echo "  Status: Failed to create"
+                            ((FAILED_REPOS++))
+                        fi
                     fi
+                else
+                    echo "  Status: Repository not requested"
                 fi
-			else
-				echo "  Status: Repository not requested"
-			fi
 
-			echo
-            ;;
+                echo
+                ;;
 
-            Teacher | Instructor)
+            Faculty | Teacher | Instructor)
                 echo "[INSTRUCTOR] $USERNAME"
-				echo "  No repository needed."
-				echo
+                echo "  No repository needed."
+                echo
                 ;;
 
             *)
@@ -407,9 +403,9 @@ processRoster() {
 
     if [[ "$GRANT_TA_ACCESS" =~ ^[Yy]$ ]]; then
         echo "========================================"
-    	echo "        GRANTING TA ACCESS              "
-   		echo "========================================"
-    	echo
+        echo "        GRANTING TA ACCESS              "
+        echo "========================================"
+        echo
 
         for TA in "${TAS[@]}"
         do
@@ -424,7 +420,17 @@ processRoster() {
         done
     fi
 
-    exportRepoLinks "$ASSIGNMENT" "$CURRENT_TERM" "${GENERATED_REPO_LINKS[@]}"
+    if ! exportRepoLinks "$ASSIGNMENT" "$CURRENT_TERM" "${GENERATED_REPO_LINKS[@]}"; then
+        echo "Error: Failed to export repository links."
+        return 1
+    fi
+
+    if [[ $FAILED_REPOS -gt 0 ]]; then
+        echo "Warning: $FAILED_REPOS repositories failed to be created."
+        return 1
+    fi
+
+    return 0
 }
 
 # Checks if the specified GitHub user has pushed to the specified repository before the given deadline

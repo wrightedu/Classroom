@@ -134,22 +134,6 @@ createStudentRepo() {
     local EMAIL_ID
     local REPO_NAME
 
-    # Verify that all required fields are present
-    if [[ -z "$NAME" || -z "$EMAIL" || -z "$ROLE" || -z "$USERNAME" ]]; then
-        echo "Error: Missing required roster field." >&2
-        return 1
-    fi
-
-    # Verify that the role is supported
-    case "$ROLE" in
-        Student | TA | Teacher | Instructor)
-            ;;
-    *)
-            echo "Error: Invalid roster role '$ROLE'." >&2
-            return 1
-            ;;
-    esac
-
     EMAIL_ID=$(generateEmailIdentifier "$EMAIL")
     REPO_NAME=$(generateRepoName "$ASSIGNMENT" "$EMAIL_ID" "$CURRENT_TERM")
 
@@ -194,7 +178,7 @@ exportRepoLinks() {
     # Check if there are any generated repository links to export
     if [[ ${#GENERATED_REPO_LINKS[@]} -eq 0 ]]; then
         echo "No repositories were created. No links to export."
-        return 1
+        return 0
     fi
 
     # Only write the header when csv file does not exist
@@ -369,7 +353,7 @@ configurationSummary() {
             TA)
                 ((TA_COUNT++))
                 ;;
-            Teacher | Instructor)
+            Faculty | Teacher | Instructor)
                 ((INSTRUCTOR_COUNT++))
                 ;;
         esac
@@ -650,7 +634,7 @@ validateRosterCSV() {
 
         # Verify that the role is supported
         case "$ROLE" in
-            Student | TA | Teacher | Instructor)
+            Student | TA | Faculty | Teacher | Instructor)
                 ;;
             *)
                 echo "Error: Invalid roster role '$ROLE'." >&2

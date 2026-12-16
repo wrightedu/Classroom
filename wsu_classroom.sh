@@ -365,7 +365,10 @@ WSU_classroom() (
     fi
 
     # process the class roster and create repositories
-    processRoster "$CSV_FILE" "$ORGANIZATION" "$ASSIGNMENT" "$CURRENT_TERM" "$TEMPLATE" "$CREATE_TA_REPOS" "$GRANT_TA_ACCESS"
+    if ! processRoster "$CSV_FILE" "$ORGANIZATION" "$ASSIGNMENT" "$CURRENT_TERM" "$TEMPLATE" "$CREATE_TA_REPOS" "$GRANT_TA_ACCESS"; then
+        echo "Error: Failed to process the class roster."
+        return 1
+    fi
 
     # allows the user to clone the student repositories to their local machine if they want
     echo

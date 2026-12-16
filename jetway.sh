@@ -17,6 +17,7 @@ jw() (
     source "$JETWAY_SCRIPT_DIR/classroom_git_checks.sh" || return 1
     source "$JETWAY_SCRIPT_DIR/classroom_helper.sh" || return 1
 
+    # if no command is provided, print usage and exit with an error
     if [[ $# -eq 0 ]]; then
         echo "Usage: jw <command>"
         return 1
