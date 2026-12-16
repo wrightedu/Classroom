@@ -178,7 +178,7 @@ exportRepoLinks() {
     # Check if there are any generated repository links to export
     if [[ ${#GENERATED_REPO_LINKS[@]} -eq 0 ]]; then
         echo "No repositories were created. No links to export."
-        return 1
+        return 0
     fi
 
     # Only write the header when csv file does not exist
@@ -353,7 +353,7 @@ configurationSummary() {
             TA)
                 ((TA_COUNT++))
                 ;;
-            Teacher | Instructor)
+            Faculty | Teacher | Instructor)
                 ((INSTRUCTOR_COUNT++))
                 ;;
         esac
@@ -470,4 +470,195 @@ formatLocalTime() {
         # Linux / WSL
         date -d "$UTC_TIME" "+%m/%d/%Y %I:%M:%S %p"
     fi
+}
+
+# Prompts the user to select a CSV file
+# Inputs:
+#       $@ - Optional list of CSV file paths
+# Outputs:
+#       Selected CSV file path
+#       0 - CSV file successfully selected
+#       1 - No CSV files found or invalid selection
+#       2 - CSV selection cancelled
+# State Changes:
+#       None
+selectCSVFile() {
+    local CSV_FILES=()
+    local CSV_COUNT
+    local SELECTION
+    local CONFIRM
+    local FILE
+    local i
+
+    # Use supplied CSV files if provided
+    if [[ $# -gt 0 ]]; then
+        for FILE in "$@"
+        do
+            [[ -f "$FILE" ]] && CSV_FILES+=("$FILE")
+        done
+    else
+        # Discover CSV files in the current directory
+        for FILE in ./*.csv
+        do
+            [[ -f "$FILE" ]] && CSV_FILES+=("$FILE")
+        done
+    fi
+
+    CSV_COUNT=${#CSV_FILES[@]}
+
+    # Check if any CSV files were found
+    if [[ "$CSV_COUNT" -eq 0 ]]; then
+        echo "Error: No CSV files found in $(pwd)." >&2
+        return 1
+    fi
+
+    # Confirm selection if only one CSV file exists
+    if [[ "$CSV_COUNT" -eq 1 ]]; then
+        echo "Found CSV file:" >&2
+        echo "  ${CSV_FILES[0]}" >&2
+        echo >&2
+
+        if ! read -r -p "Would you like to use this file? (Y/N) [Y]: " CONFIRM; then
+            return 2
+        fi
+
+        CONFIRM="${CONFIRM:-Y}"
+
+        if [[ ! "$CONFIRM" =~ ^[Yy]$ ]]; then
+            echo "CSV selection cancelled." >&2
+            return 2
+        fi
+
+        echo "${CSV_FILES[0]}"
+        return 0
+    fi
+
+    # Display available CSV files
+    echo "CSV files found:" >&2
+    echo >&2
+
+    for ((i=0; i<CSV_COUNT; i++))
+    do
+        echo "$((i + 1)). ${CSV_FILES[$i]}" >&2
+    done
+
+    echo >&2
+
+    # Prompt the user to select a CSV file
+    if ! read -r -p "Select a CSV file (1-$CSV_COUNT): " SELECTION; then
+        return 2
+    fi
+
+    # Validate the selection
+    if [[ ! "$SELECTION" =~ ^[1-9][0-9]*$ ]] || (( SELECTION < 1 || SELECTION > CSV_COUNT )); then
+        echo "Error: Invalid selection." >&2
+        return 1
+    fi
+
+    # Return the selected CSV file
+    echo "${CSV_FILES[$((SELECTION - 1))]}"
+    return 0
+}
+
+# Validates the format and contents of a class roster CSV file
+# Inputs:
+#       CSV_FILE - Path to the class roster CSV file
+# Outputs:
+#       0 - Roster CSV is valid
+#       1 - Roster CSV is invalid
+# State Changes:
+#       None
+validateRosterCSV() {
+    local CSV_FILE="$1"
+    local HEADER
+    local EXPECTED_HEADER="Name,Email,Role,Username"
+    local NAME
+    local EMAIL
+    local ROLE
+    local USERNAME
+    local EMAIL_ID
+    local USED
+    local USED_EMAIL_IDS=()
+
+    # Check if the CSV file exists
+    if [[ ! -f "$CSV_FILE" ]]; then
+        echo "Error: CSV file '$CSV_FILE' not found." >&2
+        return 1
+    fi
+
+    # Check if the CSV file is readable
+    if [[ ! -r "$CSV_FILE" ]]; then
+        echo "Error: CSV file '$CSV_FILE' is not readable." >&2
+        return 1
+    fi
+
+    # Check if the CSV file is empty
+    if [[ ! -s "$CSV_FILE" ]]; then
+        echo "Error: CSV file '$CSV_FILE' is empty." >&2
+        return 1
+    fi
+
+    # Read and validate the CSV header
+    IFS= read -r HEADER < "$CSV_FILE"
+    HEADER=${HEADER//$'\r'/}
+
+    if [[ "$HEADER" != "$EXPECTED_HEADER" ]]; then
+        echo "Error: Invalid roster CSV format." >&2
+        echo "Expected: $EXPECTED_HEADER" >&2
+        echo "Found: $HEADER" >&2
+        return 1
+    fi
+
+    # Validate each entry in the roster
+    while IFS=',' read -r NAME EMAIL ROLE USERNAME || [[ -n "$NAME" ]]
+    do
+        # Skip the header
+        [[ "$NAME" == "Name" ]] && continue
+
+        # Remove carriage returns
+        NAME=${NAME//$'\r'/}
+        EMAIL=${EMAIL//$'\r'/}
+        ROLE=${ROLE//$'\r'/}
+        USERNAME=${USERNAME//$'\r'/}
+
+        # Skip empty lines
+        if [[ -z "$NAME" && -z "$EMAIL" && -z "$ROLE" && -z "$USERNAME" ]]; then
+            continue
+        fi
+
+        # Verify that all required fields are present
+        if [[ -z "$NAME" || -z "$EMAIL" || -z "$ROLE" || -z "$USERNAME" ]]; then
+            echo "Error: Missing required roster field." >&2
+            return 1
+        fi
+
+        # Verify that the role is supported
+        case "$ROLE" in
+            Student | TA | Faculty | Teacher | Instructor)
+                ;;
+            *)
+                echo "Error: Invalid roster role '$ROLE'." >&2
+                return 1
+                ;;
+        esac
+
+        # Generate the email identifier
+        EMAIL_ID=$(generateEmailIdentifier "$EMAIL")
+
+        # Check for duplicate repository identifiers
+        for USED in "${USED_EMAIL_IDS[@]}"
+        do
+            if [[ "$USED" == "$EMAIL_ID" ]]; then
+                echo "Error: Duplicate repository identifier '$EMAIL_ID'." >&2
+                return 1
+            fi
+        done
+
+        # Store the email identifier
+        USED_EMAIL_IDS+=("$EMAIL_ID")
+
+    done < "$CSV_FILE"
+
+    echo "Roster CSV validation successful."
+    return 0
 }

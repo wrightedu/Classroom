@@ -1,4 +1,5 @@
 #!/bin/bash
+
 # Function to clone repositories from a CSV file into an assignment directory
 # Inputs:
 #       REPO_FILE - CSV file containing repository names and links
@@ -20,70 +21,28 @@ cloneRepositories() {
     local NAME
     local REPO_LINK
     local REPO_NAME
+    local SELECTION_STATUS
 
-    local CSV_FILES=()
-    local CSV_COUNT
-    local SELECTION
-    local CONFIRM
-    local FILE
-
-    # If no repository file was passed, look for CSV files
-    # in the current directory
+    # If no repository file was passed, prompt the user to select one
     if [[ -z "$REPO_FILE" ]]; then
 
-        for FILE in ./*.csv; do
-            [[ -f "$FILE" ]] && CSV_FILES+=("$FILE")
-        done
+        REPO_FILE=$(selectCSVFile)
+        SELECTION_STATUS=$?
 
-        CSV_COUNT=${#CSV_FILES[@]}
-
-        # No CSV files found
-        if [[ "$CSV_COUNT" -eq 0 ]]; then
-            echo "Error: No CSV files found in $(pwd)."
-            echo "Run cloneRepositories from a directory containing a repository links CSV file."
-            return 1
+        # Handle cancelled selection
+        if [[ "$SELECTION_STATUS" -eq 2 ]]; then
+            echo "Repository cloning cancelled."
+            return 0
         fi
 
-        # Only one CSV file found
-        if [[ "$CSV_COUNT" -eq 1 ]]; then
-            echo "Found CSV file:"
-            echo "  ${CSV_FILES[0]}"
-            echo
-
-            read -p "Would you like to use this file? (Y/N) [Y]: " CONFIRM
-            CONFIRM="${CONFIRM:-Y}"
-
-            if [[ ! "$CONFIRM" =~ ^[Yy]$ ]]; then
-                echo "Repository cloning cancelled."
-                return 0
-            fi
-
-            REPO_FILE="${CSV_FILES[0]}"
-
-        # Multiple CSV files found
-        else
-            echo "CSV files found:"
-            echo
-
-            for ((i=0; i<CSV_COUNT; i++)); do
-                echo "$((i + 1)). ${CSV_FILES[$i]}"
-            done
-
-            echo
-            read -p "Select the repository links CSV file (1-$CSV_COUNT): " SELECTION
-
-            # Validate selection
-            if [[ ! "$SELECTION" =~ ^[0-9]+$ ]] ||
-               (( SELECTION < 1 || SELECTION > CSV_COUNT )); then
-                echo "Error: Invalid selection."
-                return 1
-            fi
-
-            REPO_FILE="${CSV_FILES[$((SELECTION - 1))]}"
+        # Handle failed selection
+        if [[ "$SELECTION_STATUS" -ne 0 ]]; then
+            return 1
         fi
 
         echo
         echo "Selected: $REPO_FILE"
+
     fi
 
     # Verify the repository links file exists
@@ -371,7 +330,9 @@ WSU_classroom() (
     fi
 
     # check if the user is authenticated with GitHub
-    isGitAuth
+    if ! isGitAuth; then
+        return 1
+    fi
 
     # verify ownership of the organization
     if ! checkOrganizationOwnership "$ORGANIZATION"; then
@@ -404,7 +365,10 @@ WSU_classroom() (
     fi
 
     # process the class roster and create repositories
-    processRoster "$CSV_FILE" "$ORGANIZATION" "$ASSIGNMENT" "$CURRENT_TERM" "$TEMPLATE" "$CREATE_TA_REPOS" "$GRANT_TA_ACCESS"
+    if ! processRoster "$CSV_FILE" "$ORGANIZATION" "$ASSIGNMENT" "$CURRENT_TERM" "$TEMPLATE" "$CREATE_TA_REPOS" "$GRANT_TA_ACCESS"; then
+        echo "Error: Failed to process the class roster."
+        return 1
+    fi
 
     # allows the user to clone the student repositories to their local machine if they want
     echo
@@ -423,3 +387,4 @@ WSU_classroom() (
     # display a summary of the configuration and actions taken
     configurationSummary "$ORGANIZATION" "$ASSIGNMENT" "$CURRENT_TERM" "$TEMPLATE" "$CSV_FILE" "$CREATE_TA_REPOS" "$GRANT_TA_ACCESS" 
 )
+
